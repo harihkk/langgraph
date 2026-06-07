@@ -5,7 +5,13 @@ from typing import Any
 
 
 def _freeze(obj: Any, depth: int = 10) -> Hashable:
-    if isinstance(obj, Hashable) or depth <= 0:
+    if depth <= 0:
+        return obj
+    elif isinstance(obj, tuple):
+        return tuple(_freeze(x, depth - 1) for x in obj)
+    elif isinstance(obj, frozenset):
+        return frozenset(_freeze(x, depth - 1) for x in obj)
+    elif isinstance(obj, Hashable):
         # already hashable, no need to freeze
         return obj
     elif isinstance(obj, Mapping):

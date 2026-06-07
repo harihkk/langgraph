@@ -1,4 +1,9 @@
+import pytest
+from langgraph.cache.memory import InMemoryCache
+
 from langgraph._internal._cache import default_cache_key
+from langgraph.func import entrypoint, task
+from langgraph.types import CachePolicy
 
 
 class FakeArray:
@@ -62,6 +67,32 @@ def test_default_cache_key_is_stable_for_identical_arrays() -> None:
     assert default_cache_key(array=first) == default_cache_key(array=second)
 
 
+def test_default_cache_key_distinguishes_numpy_dtype_in_task_cache() -> None:
+    numpy = pytest.importorskip("numpy")
+    runs = []
+
+    @task(cache_policy=CachePolicy())
+    def total(array: object) -> int:
+        runs.append(1)
+        return int(array.sum())  # type: ignore[attr-defined]
+
+    @entrypoint(cache=InMemoryCache())
+    def workflow(array: object) -> int:
+        return total(array=array).result()
+
+    raw = b"\xc8"
+    uint8 = numpy.frombuffer(raw, dtype=numpy.uint8)
+    int8 = numpy.frombuffer(raw, dtype=numpy.int8)
+    identical_uint8 = numpy.frombuffer(raw, dtype=numpy.uint8)
+
+    assert default_cache_key(array=uint8) != default_cache_key(array=int8)
+    assert default_cache_key(array=uint8) == default_cache_key(array=identical_uint8)
+    assert workflow.invoke(uint8) == 200
+    assert workflow.invoke(int8) == -56
+    assert workflow.invoke(identical_uint8) == 200
+    assert runs == [1, 1]
+
+
 def test_default_cache_key_distinguishes_image_mode_and_size() -> None:
     grayscale = FakeImage(b"\x00\x01", "L", (2, 1))
     palette = FakeImage(b"\x00\x01", "P", (2, 1))
@@ -85,8 +116,28 @@ def test_default_cache_key_is_stable_for_identical_images() -> None:
     assert default_cache_key(image=first) == default_cache_key(image=second)
 
 
-def test_default_cache_key_sorts_nested_dict_keys() -> None:
+def test_default_cache_key_distinguishes_pil_palettes() -> None:
+    image_module = pytest.importorskip("PIL.Image")
+    red = image_module.new("P", (1, 1))
+    blue = image_module.new("P", (1, 1))
+    identical_red = image_module.new("P", (1, 1))
+    red_palette = [255, 0, 0] + [0] * 765
+    blue_palette = [0, 0, 255] + [0] * 765
+
+    red.putdata([0])
+    blue.putdata([0])
+    identical_red.putdata([0])
+    red.putpalette(red_palette)
+    blue.putpalette(blue_palette)
+    identical_red.putpalette(red_palette)
+
+    assert red.tobytes() == blue.tobytes()
+    assert default_cache_key(image=red) != default_cache_key(image=blue)
+    assert default_cache_key(image=red) == default_cache_key(image=identical_red)
+
+
+def test_default_cache_key_sorts_positional_dict_keys() -> None:
     first = {"a": 1, "b": 2}
     second = {"b": 2, "a": 1}
 
-    assert default_cache_key(value=first) == default_cache_key(value=second)
+    assert default_cache_key(first) == default_cache_key(second)
